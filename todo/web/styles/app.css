@@ -307,6 +307,40 @@ body.is-reordering { user-select: none; cursor: grabbing; }
 }
 .blocked-on-input::placeholder { color: var(--content-placeholder); }
 
+/* =========================== SUBTASKS ============================ */
+/* Left inset matches the task title (see .group-head), so the subtask
+   checks sit directly under the first letter of the title. */
+.subtasks {
+  display: flex; flex-direction: column;
+  padding: 0 2px 9px 75px;
+}
+.subtask { display: flex; align-items: flex-start; gap: 9px; padding: 3px 0; }
+.subtask-check { width: 16px; height: 16px; margin-top: 2px; }
+.subtask-check .check-tick { width: 10px; height: 10px; }
+.subtask-title {
+  flex: 1; min-width: 0; width: 100%;
+  border: none; outline: none; background: transparent;
+  font-family: var(--font-sans); font-size: 13.5px; line-height: 1.45;
+  color: var(--content-secondary);
+  padding: 0; resize: none; overflow: hidden;
+  field-sizing: content;
+  white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
+}
+.subtask-title::placeholder { color: var(--content-placeholder); }
+.subtask.is-done .subtask-title {
+  color: var(--content-support);
+  text-decoration: line-through; text-decoration-color: var(--warm-3);
+}
+.subtask-del { width: 20px; height: 20px; flex-shrink: 0; }
+.subtask:hover .subtask-del { opacity: 1; }
+.subtask-add .subtask-plus { width: 16px; height: 16px; margin-top: 2px; }
+.subtask-add:focus-within .subtask-plus { color: var(--accent); }
+.subtask-count {
+  font-family: var(--font-mono); font-size: 10px;
+  color: var(--content-support);
+  letter-spacing: 0.02em; margin-right: 2px;
+}
+
 .task-note-wrap { padding: 0 2px 14px 47px; }
 .task-note {
   display: block;
@@ -434,6 +468,20 @@ body.is-reordering { user-select: none; cursor: grabbing; }
   font-size: 13px; line-height: 1.45; color: var(--content-support);
   white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
 }
+.detail-subtasks {
+  margin: 5px 0 2px 28px;
+  display: flex; flex-direction: column; gap: 3px;
+}
+.detail-subtask {
+  display: flex; align-items: baseline; gap: 8px;
+  font-size: 13px; line-height: 1.45; color: var(--content-support);
+  overflow-wrap: anywhere; word-break: break-word;
+}
+.detail-subtask-mark {
+  flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%;
+  border: 1.5px solid var(--warm-3);
+}
+.detail-subtask.is-done .detail-subtask-mark { background: var(--accent); border-color: var(--accent); }
 .detail-tick {
   flex-shrink: 0; width: 17px; height: 17px; border-radius: 50%;
   background: var(--accent); color: var(--tick);
@@ -486,6 +534,7 @@ body.is-reordering { user-select: none; cursor: grabbing; }
 }
 .task-note-preview .mention-chip,
 .detail-title .mention-chip,
+.detail-subtask .mention-chip,
 .detail-note .mention-chip { background: transparent; box-shadow: none; }
 
 /* Geometry here is mirrored by menuWidth/menuRowHeight/menuPadding in Main.elm,

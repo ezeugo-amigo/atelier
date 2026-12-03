@@ -99,6 +99,14 @@ type alias Task =
     , order : Int
     , status : Status -- only meaningful while the task isn't done
     , blockedOn : Maybe String -- what it's waiting on, set when status is Blocked
+    , subtasks : List Subtask
+    }
+
+
+type alias Subtask =
+    { id : String
+    , title : String
+    , done : Bool
     }
 
 
@@ -165,6 +173,7 @@ type alias Model =
     , dropAfterId : Maybe String
     , mention : Maybe MentionMenu
     , statusMenuId : Maybe String -- task whose status menu is open
+    , subtaskDraft : String -- the add-subtask row of the open task
     }
 
 
@@ -191,6 +200,7 @@ init flags =
       , dropAfterId = Nothing
       , mention = Nothing
       , statusMenuId = Nothing
+      , subtaskDraft = ""
       }
     , dbLoad ()
     )
@@ -230,6 +240,11 @@ type Msg
     | SetStatus String Status
     | CloseStatusMenu
     | BlockedOnInput String String
+    | SubtaskDraftInput String
+    | SubmitSubtask String String
+    | ToggleSubtask String String
+    | SubtaskInput String String String
+    | DeleteSubtask String String
     | Focused (Result Dom.Error ())
     | NoOp
 
@@ -418,6 +433,7 @@ update msg model =
 
                     else
                         Just id
+                , subtaskDraft = ""
               }
             , Cmd.none
             )
@@ -540,6 +556,36 @@ update msg model =
         BlockedOnInput id value ->
             persist (mapTask id (\t -> { t | blockedOn = Just value }) model)
 
+        SubtaskDraftInput value ->
+            ( { model | subtaskDraft = value }, Cmd.none )
+
+        SubmitSubtask taskId value ->
+            let
+                title =
+                    String.trim value
+            in
+            if title == "" then
+                ( model, Cmd.none )
+
+            else
+                let
+                    new =
+                        { id = "s" ++ String.fromInt model.nextId, title = title, done = False }
+
+                    added =
+                        mapSubtasks True taskId (\subtasks -> subtasks ++ [ new ]) model
+                in
+                persist { added | subtaskDraft = "", nextId = model.nextId + 1 }
+
+        ToggleSubtask taskId subtaskId ->
+            persist (mapSubtasks True taskId (mapSubtask subtaskId (\s -> { s | done = not s.done })) model)
+
+        SubtaskInput taskId subtaskId value ->
+            persist (mapSubtasks False taskId (mapSubtask subtaskId (\s -> { s | title = value })) model)
+
+        DeleteSubtask taskId subtaskId ->
+            persist (mapSubtasks True taskId (List.filter (\s -> s.id /= subtaskId)) model)
+
         Focused _ ->
             ( model, Cmd.none )
 
@@ -627,6 +673,7 @@ submitAdd model =
                 , order = maxOrder + 1
                 , status = NotStarted
                 , blockedOn = Nothing
+                , subtasks = []
                 }
         in
         persist
@@ -855,6 +902,52 @@ mapTask id f model =
     }
 
 
+{-| Change a task's subtasks. `sync` says whether the change can alter which
+subtasks are checked, in which case the task's own check follows them.
+-}
+mapSubtasks : Bool -> String -> (List Subtask -> List Subtask) -> Model -> Model
+mapSubtasks sync taskId f model =
+    mapTask taskId
+        (\t ->
+            let
+                changed =
+                    { t | subtasks = f t.subtasks }
+            in
+            if sync then
+                syncDoneWithSubtasks model.today changed
+
+            else
+                changed
+        )
+        model
+
+
+mapSubtask : String -> (Subtask -> Subtask) -> List Subtask -> List Subtask
+mapSubtask id f subtasks =
+    List.map
+        (\s ->
+            if s.id == id then
+                f s
+
+            else
+                s
+        )
+        subtasks
+
+
+{-| A task with subtasks is done exactly when every one of them is checked:
+checking the last one completes the task, and unchecking or adding one reopens
+it.
+-}
+syncDoneWithSubtasks : String -> Task -> Task
+syncDoneWithSubtasks today t =
+    if List.isEmpty t.subtasks || List.all .done t.subtasks == t.done then
+        t
+
+    else
+        toggleTask today t
+
+
 reorderTaskBefore : String -> String -> String -> Model -> Model
 reorderTaskBefore today draggedId targetId model =
     let
@@ -1081,8 +1174,9 @@ caretPosDecoder =
         (Decode.field "viewHeight" Decode.float)
 
 
-{-| `status` and `blockedOn` are missing from any task persisted before this
-field existed, so both fall back rather than failing the whole decode. -}
+{-| `status`, `blockedOn` and `subtasks` are missing from any task persisted
+before those fields existed, so each falls back rather than failing the whole
+decode. -}
 taskDecoder : Decode.Decoder Task
 taskDecoder =
     Decode.map8
@@ -1099,10 +1193,19 @@ taskDecoder =
         (Decode.field "order" Decode.int)
         |> Decode.andThen
             (\mk ->
-                Decode.map2 mk
+                Decode.map3 mk
                     (Decode.oneOf [ Decode.field "status" statusDecoder, Decode.succeed NotStarted ])
                     (Decode.oneOf [ Decode.field "blockedOn" (Decode.nullable Decode.string), Decode.succeed Nothing ])
+                    (Decode.oneOf [ Decode.field "subtasks" (Decode.list subtaskDecoder), Decode.succeed [] ])
             )
+
+
+subtaskDecoder : Decode.Decoder Subtask
+subtaskDecoder =
+    Decode.map3 Subtask
+        (Decode.field "id" Decode.string)
+        (Decode.field "title" Decode.string)
+        (Decode.field "done" Decode.bool)
 
 
 statusDecoder : Decode.Decoder Status
@@ -1143,6 +1246,16 @@ encodeTask t =
         , ( "order", Encode.int t.order )
         , ( "status", encodeStatus t.status )
         , ( "blockedOn", Maybe.withDefault Encode.null (Maybe.map Encode.string t.blockedOn) )
+        , ( "subtasks", Encode.list encodeSubtask t.subtasks )
+        ]
+
+
+encodeSubtask : Subtask -> Encode.Value
+encodeSubtask s =
+    Encode.object
+        [ ( "id", Encode.string s.id )
+        , ( "title", Encode.string s.title )
+        , ( "done", Encode.bool s.done )
         ]
 
 
@@ -1757,6 +1870,17 @@ viewTask model carried task =
 
                   else
                     text ""
+                , if List.isEmpty task.subtasks then
+                    text ""
+
+                  else
+                    span [ A.class "subtask-count", A.title "Subtasks done" ]
+                        [ text
+                            (String.fromInt (List.length (List.filter .done task.subtasks))
+                                ++ "/"
+                                ++ String.fromInt (List.length task.subtasks)
+                            )
+                        ]
                 , button
                     [ A.class "note-btn"
                     , A.attribute "aria-label" "Notes"
@@ -1778,13 +1902,26 @@ viewTask model carried task =
                     [ strokeSvg "15" "1.6" [ Svg.path [ SA.d "M18 6 6 18M6 6l12 12" ] [] ] ]
                 ]
             ]
+        , if List.isEmpty task.subtasks && not isOpen then
+            text ""
+
+          else
+            div [ A.class "subtasks" ]
+                (List.map (viewSubtask task) task.subtasks
+                    ++ [ if isOpen then
+                            viewSubtaskAdd model task
+
+                         else
+                            text ""
+                       ]
+                )
         , if isOpen then
             div [ A.class "task-note-wrap" ]
                 [ viewMentionField model
                     { field = NoteField task.id
                     , inputClass = "task-note"
                     , value = task.note
-                    , placeholder = "Add a note or list sub-steps, one per line…"
+                    , placeholder = "Add a note…"
                     , rows = max 1 (List.length (String.lines task.note))
                     , autosize = False
                     , enter = NewlineOnEnter
@@ -1794,6 +1931,85 @@ viewTask model carried task =
 
           else
             text ""
+        ]
+
+
+onEnterKey : (String -> Msg) -> Html.Attribute Msg
+onEnterKey toMsg =
+    Ev.preventDefaultOn "keydown"
+        (Decode.field "key" Decode.string
+            |> Decode.andThen
+                (\key ->
+                    if key == "Enter" then
+                        Decode.map (\value -> ( toMsg value, True )) targetValue
+
+                    else
+                        Decode.fail "not enter"
+                )
+        )
+
+
+viewSubtask : Task -> Subtask -> Html Msg
+viewSubtask task subtask =
+    div [ A.classList [ ( "subtask", True ), ( "is-done", subtask.done ) ] ]
+        [ button
+            [ A.classList [ ( "check", True ), ( "subtask-check", True ), ( "is-done", subtask.done ) ]
+            , A.attribute "aria-label"
+                (if subtask.done then
+                    "Mark subtask as not done"
+
+                 else
+                    "Mark subtask as done"
+                )
+            , Ev.onClick (ToggleSubtask task.id subtask.id)
+            ]
+            [ Svg.svg [ SA.viewBox "0 0 24 24", SA.class "check-tick", A.attribute "aria-hidden" "true" ]
+                [ Svg.path
+                    [ SA.d "M5 12.5 L10 17.5 L19 7"
+                    , SA.fill "none"
+                    , SA.stroke "currentColor"
+                    , SA.strokeWidth "2.5"
+                    , SA.strokeLinecap "round"
+                    , SA.strokeLinejoin "round"
+                    ]
+                    []
+                ]
+            ]
+        , textarea
+            [ A.class "subtask-title"
+            , A.rows 1
+            , A.attribute "wrap" "soft"
+            , A.attribute "data-autosize" "subtask"
+            , A.value subtask.title
+            , Ev.on "input" (Decode.map (SubtaskInput task.id subtask.id) targetValue)
+            , onEnterKey (\_ -> NoOp)
+            ]
+            []
+        , button
+            [ A.class "del-btn subtask-del"
+            , A.attribute "aria-label" "Delete subtask"
+            , Ev.onClick (DeleteSubtask task.id subtask.id)
+            ]
+            [ strokeSvg "13" "1.6" [ Svg.path [ SA.d "M18 6 6 18M6 6l12 12" ] [] ] ]
+        ]
+
+
+viewSubtaskAdd : Model -> Task -> Html Msg
+viewSubtaskAdd model task =
+    div [ A.class "subtask subtask-add" ]
+        [ span [ A.class "add-plus subtask-plus", A.attribute "aria-hidden" "true" ]
+            [ strokeSvg "14" "1.7" [ Svg.path [ SA.d "M12 5v14M5 12h14" ] [] ] ]
+        , textarea
+            [ A.class "subtask-title"
+            , A.rows 1
+            , A.attribute "wrap" "soft"
+            , A.attribute "data-autosize" "subtask"
+            , A.value model.subtaskDraft
+            , A.placeholder "Add a subtask…"
+            , Ev.onInput SubtaskDraftInput
+            , onEnterKey (SubmitSubtask task.id)
+            ]
+            []
         ]
 
 
@@ -2085,8 +2301,11 @@ viewDetailItem model isDone task =
         hasNote =
             String.trim task.note /= ""
 
+        hasDetail =
+            hasNote || not (List.isEmpty task.subtasks)
+
         expanded =
-            hasNote && not (Set.member task.id model.calCollapsed)
+            hasDetail && not (Set.member task.id model.calCollapsed)
 
         tick =
             if isDone then
@@ -2109,7 +2328,7 @@ viewDetailItem model isDone task =
             , ( "is-expanded", expanded )
             ]
         ]
-        [ if hasNote then
+        [ if hasDetail then
             button
                 [ A.class "detail-row has-note"
                 , A.attribute "aria-expanded"
@@ -2129,7 +2348,21 @@ viewDetailItem model isDone task =
 
           else
             div [ A.class "detail-row" ] [ tick, title ]
-        , if expanded then
+        , if expanded && not (List.isEmpty task.subtasks) then
+            div [ A.class "detail-subtasks" ]
+                (List.map
+                    (\s ->
+                        div [ A.classList [ ( "detail-subtask", True ), ( "is-done", s.done ) ] ]
+                            [ span [ A.class "detail-subtask-mark", A.attribute "aria-hidden" "true" ] []
+                            , span [] (viewChips s.title)
+                            ]
+                    )
+                    task.subtasks
+                )
+
+          else
+            text ""
+        , if expanded && hasNote then
             div [ A.class "detail-note" ] (viewChips task.note)
 
           else

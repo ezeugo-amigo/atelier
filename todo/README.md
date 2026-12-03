@@ -19,8 +19,10 @@ sparingly on the checks, progress ring, and calendar dots.
   Completed tasks stay anchored to the day they were finished, so history stays
   truthful.
 - **Today list** — Today / Carried over / Completed groups, a progress ring,
-  inline-editable titles, expandable notes (one sub-step per line), hover-only
-  drag handles for prioritizing open tasks, and an add-task row.
+  inline-editable titles, expandable notes, hover-only drag handles for
+  prioritizing open tasks, and an add-task row.
+- **Subtasks** — open a task to add a checklist under it. Checking the last
+  subtask completes the task; unchecking or adding one reopens it.
 - **@mentions** — type `@` in a task, a note, or the add row and the name turns
   into a chip as you type. A popup under the cursor offers people you've
   mentioned before, most-used first (arrows or the mouse to pick, Enter or Tab
@@ -123,5 +125,5 @@ The original prototype shipped a "Tweaks" panel for exploring look directions
 (Paper / Pure / Editorial, accent colors, density). Those were design-exploration
 controls; this implementation bakes in the direction the design landed on — Paper
 surface, Clay accent, serif weekday, regular density — and omits the panel.
-Sub-tasks are free-text note lines rather than individually checkable items,
-matching the prototype.
+The prototype kept sub-steps as free-text note lines; this implementation adds
+individually checkable subtasks alongside the note.
